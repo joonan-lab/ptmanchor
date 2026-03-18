@@ -3,7 +3,11 @@ data/
 results/
 references/
 
-# Manuscript and analysis
+# Analysis data and results (reproducible via scripts)
+analysis/data/
+analysis/results/
+
+# Manuscript
 manuscript/
 scripts/
 
@@ -34,6 +38,9 @@ Thumbs.db
 
 # Jupyter
 .ipynb_checkpoints/
+
+# Coverage
+.coverage
 
 # Misc
 Rplots.pdf
