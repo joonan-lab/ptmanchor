@@ -3,16 +3,21 @@ data/
 results/
 references/
 
+# Demo outputs
+examples/demo_data/
+examples/demo_results/
+
 # Analysis data and results (reproducible via scripts)
 analysis/data/
 analysis/results/
 
-# Manuscript
+# Local manuscript files
 manuscript/
 scripts/
 
-# Planning notes
+# Local planning files
 plans/
+
 
 # Virtual environments
 .venv*/
