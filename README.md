@@ -22,6 +22,22 @@ pip install -e .
 
 R is optional; see [Backend and reproducibility](#backend-and-reproducibility) for setup and reproduction details.
 
+### Manuscript-compatible 0.5.0 snapshot
+
+The released package on the default branch remains the current 1.1.2 version. The manuscript analysis used the separately archived, installable [0.5.0 source snapshot](snapshots/0.5.0/README.md), identified by [`SNAPSHOT_MANIFEST.json`](snapshots/0.5.0/SNAPSHOT_MANIFEST.json). Install it from this repository checkout with:
+
+```bash
+python -m pip install ./snapshots/0.5.0
+```
+
+To pin an installation to the immutable commit containing this snapshot, replace `<commit>` with the commit SHA linked from the manuscript’s Code availability statement:
+
+```bash
+python -m pip install "git+https://github.com/joonan-lab/ptmanchor.git@<commit>#subdirectory=snapshots/0.5.0"
+```
+
+The paired simulation benchmark and its run instructions are in [`benchmarks/synthetic-paired-r2/`](benchmarks/synthetic-paired-r2/README.md). It does not change the package or CLI defaults on the default branch.
+
 ## Quick Start
 
 ### Try the synthetic demo
