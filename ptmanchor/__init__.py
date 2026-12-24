@@ -1,10 +1,11 @@
 """ptmanchor — protein-anchored correction for multi-PTM proteomics cohorts."""
 
-__version__ = "1.1.2"
+__version__ = "2.0.0"
 
 from .pipeline import run_manifest, run_modality
 from .modeling import (
     paired_lm_intercept_test,
+    paired_primary_tests,
     sample_lm_condition_test,
     sample_lmm_condition_test,
 )
@@ -32,6 +33,7 @@ __all__ = [
     "run_modality",
     # modeling
     "paired_lm_intercept_test",
+    "paired_primary_tests",
     "sample_lm_condition_test",
     "sample_lmm_condition_test",
     # utils

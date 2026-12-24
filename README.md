@@ -4,39 +4,59 @@
 
 A change in PTM-site abundance can reflect a PTM-specific change, a change in parent-protein abundance, or both. `ptmanchor` estimates site-specific protein–PTM coupling and separates the estimated protein contribution from the PTM-specific change. Protein adjustment addresses PTM-specific changes and complements, rather than replaces, the unadjusted PTM readout.
 
-[Quick start](#quick-start) · [Input format](#input-format) · [Results](#output-format) · [Method](#method-overview) · [Advanced usage](#advanced-usage)
-
-## Prerequisites
-
-- Python >= 3.10
-- OS: macOS, Linux, Windows
-- Dependencies: numpy, pandas, scipy, statsmodels, openpyxl (auto-installed)
+[Quick start](#quick-start) | [Input format](#input-format) | [Results](#output-format) | [Method](#method-overview) | [Advanced usage](#advanced-usage)
 
 ## Installation
+
+The current version **2.0.0** uses the manuscript's paired method by default:
+at least five complete PTM/protein pairs, unshrunk site-specific slopes, the slope
+precision filter, and variance moderation with R/limma.
+
+You need Python >= 3.10 and R with `limma`. Install R first and make sure `Rscript`
+is on your PATH. In the R installation that rpy2 will use, install limma:
+
+```bash
+Rscript -e 'if (!requireNamespace("BiocManager", quietly=TRUE)) install.packages("BiocManager", repos="https://cloud.r-project.org"); BiocManager::install("limma", ask=FALSE, update=FALSE)'
+```
+
+Then install ptmanchor in your Python environment:
 
 ```bash
 git clone https://github.com/joonan-lab/ptmanchor.git
 cd ptmanchor
-pip install -e .
+python -m pip install ".[r]"
+ptmanchor --version
 ```
 
-R is optional; see [Backend and reproducibility](#backend-and-reproducibility) for setup and reproduction details.
+NumPy, pandas, SciPy, statsmodels, openpyxl and rpy2 are installed as Python
+dependencies. Use a separate environment when comparing package versions.
+The default analysis stops if limma is unavailable or fails. A Python
+approximation is available by explicitly passing `--eb-backend python`; it is
+not an exact substitute for the manuscript's limma analysis.
 
-### Manuscript-compatible 0.5.0 snapshot
+### Updating from 1.1.2
 
-The released package on the default branch remains the current 1.1.2 version. The manuscript analysis used the separately archived, installable [0.5.0 source snapshot](snapshots/0.5.0/README.md), identified by [`SNAPSHOT_MANIFEST.json`](snapshots/0.5.0/SNAPSHOT_MANIFEST.json). Install it from this repository checkout with:
+The paired defaults have changed:
 
-```bash
-python -m pip install ./snapshots/0.5.0
-```
+| Setting | 1.1.2 | 2.0.0 |
+|---|---|---|
+| Minimum complete pairs per site | 8 | 5 |
+| Site-specific slope | Shrunk toward a common mean | Unshrunk OLS estimate |
+| Slope precision filter | Absent | Applied before testing |
+| Variance moderation | Automatic R/Python selection | Strict limma, with backend audit |
 
-To pin an installation to the immutable commit containing this snapshot, replace `<commit>` with the commit SHA linked from the manuscript’s Code availability statement:
+These changes can alter which sites are tested and their results. Keep earlier
+outputs with their package version and settings. Slope shrinkage remains
+available with `--information-filter label --lambda-shrinkage`; set
+`--min-pairs 8` explicitly if retaining the old sample-count threshold. Exact
+reproduction of an old release requires that release and its numerical environment.
 
-```bash
-python -m pip install "git+https://github.com/joonan-lab/ptmanchor.git@<commit>#subdirectory=snapshots/0.5.0"
-```
-
-The paired simulation benchmark and its run instructions are in [`benchmarks/synthetic-paired-r2/`](benchmarks/synthetic-paired-r2/README.md). It does not change the package or CLI defaults on the default branch.
+The unchanged source used for the manuscript is retained in
+[`snapshots/0.5.0`](snapshots/0.5.0), with its file hashes in
+[`SNAPSHOT_MANIFEST.json`](snapshots/0.5.0/SNAPSHOT_MANIFEST.json).
+See [Backend and reproducibility](#backend-and-reproducibility) for the archived
+installation and manuscript settings. The paired simulation benchmark is in
+[`benchmarks/synthetic-paired-r2/`](benchmarks/synthetic-paired-r2/README.md).
 
 ## Quick Start
 
@@ -53,8 +73,9 @@ ptmanchor \
   --alternative two-sided
 ```
 
-This exercises protein matching, paired per-site regression, EB and λ shrinkage,
-BH correction, and direction-specific output files without downloading external data.
+This exercises protein matching, unshrunk paired regression, the slope precision
+filter, limma variance moderation, BH correction and direction-specific outputs
+using synthetic data. It does not reproduce the manuscript datasets.
 
 ### Run your own data
 
@@ -73,7 +94,7 @@ ptmanchor \
   --manifest data/modalities.tsv \
   --protein-file data/global_proteome.tsv \
   --output-dir results/corrected \
-  --min-pairs 8 \
+  --min-pairs 5 \
   --fdr-cutoff 0.05
 ```
 
@@ -160,25 +181,32 @@ Key output columns in `all_sites.tsv`:
 - `lm_intercept_ptm_specific`: PTM-specific change (β₀) after accounting for protein abundance
 - `lm_lambda_protein_dependence`: site-specific protein–PTM coupling coefficient (λ)
 - `lm_q_bh`: BH-adjusted p-value
+- `lm_info_se_lambda`: expected slope standard error used by the precision filter
+- `lm_info_pass`: whether the site passes the precision filter
+- `paired_test_status`: `tested`, `insufficient_information`, or `too_few_pairs`
 - `is_true_lm_up`, `is_true_lm_down`: direction-specific ptmanchor classifications
 - `is_true_lm`: union of significant directions tested
-- `protein_driven_lm`: legacy raw-hit/not-corrected-hit flag; see [Result interpretation](#result-interpretation) before using it.
+- `protein_driven_lm`: raw-hit/not-corrected-hit flag; see [Result interpretation](#result-interpretation) before using it.
 
-Check `modality_summary.tsv` for each modality’s status, analysis mode, and failure or skip reason; a completed CLI invocation alone does not imply every modality succeeded. It also aggregates hit counts across all modalities, and `run_config.json` records the analysis direction, thresholds, shrinkage settings, and configured EB backend (see [Backend and reproducibility](#backend-and-reproducibility)).
+Check `modality_summary.tsv` for each modality's status, analysis mode, and failure
+or skip reason. If no modality succeeds, the CLI exits with an error after writing
+the summary. In a mixed-success batch, inspect every row. `run_config.json`
+records the analysis settings, filter counts, and actual backend used for each
+variance-prior or moderation step, including any explicitly permitted fallback.
 
 ### Result interpretation
 
 With the default increase-oriented test, the manuscript uses these terms:
 
 - **PTM-specific increase**: corrected β₀ ≥ 0.2 and BH-adjusted q ≤ 0.05 at the default thresholds.
-- **Not retained after correction**: a raw-up site with an estimable corrected result that does not meet the PTM-specific increase criteria.
+- **Not retained after correction**: a raw-up site with a testable corrected result that does not meet the PTM-specific increase criteria.
 
-An estimable corrected result requires finite β₀ and q and at least the requested
-number of paired observations (eight by default). Sites without an estimable result
-are excluded from manuscript retention-rate denominators, not interpreted as
+A testable corrected result requires finite β₀ and q, at least the requested
+number of paired observations (five by default), and passing the precision filter.
+Sites without a testable result are excluded from manuscript retention-rate denominators, not interpreted as
 protein-driven. Not meeting the increase criteria may reflect a smaller estimated
 effect, loss of statistical significance, or both; it does not establish that the
-biological change is driven by protein abundance. The legacy `protein_driven_lm`
+biological change is driven by protein abundance. The `protein_driven_lm`
 field must be combined with this testability filter for manuscript-style summaries.
 
 ## Method Overview
@@ -190,11 +218,19 @@ field must be combined with this testability filter for manuscript-style summari
 3. **Sample-level LM/LMM** (optional): `PTM ~ is_tumor + protein + covariates [+ (1|patient)]` — sample-level regression for unpaired designs or when covariates are needed
 
 The paired model fits tumor–normal differences prepared as described in [Input Format](#input-format). Its intercept
-β₀ estimates the PTM change at zero protein change. By default, site-specific λ
-estimates are shrunk toward a precision-weighted mean within each cohort–modality
-analysis. The intercept and residual variance are then recomputed, followed by
-empirical Bayes variance moderation. BH correction is applied separately for each
-method within each modality and cohort.
+β₀ estimates the PTM change at zero protein change. Each site has its own unshrunk
+OLS slope λ. Among sites with at least five complete pairs, the default precision
+filter requires `s0 / sqrt(Sxx) < 0.5`, where `s0` is the prior residual standard
+deviation estimated across estimable sites and `Sxx` measures the spread of the
+paired protein changes.
+
+Sites that fail the filter retain their estimates where estimable but receive no
+P or q values from the three paired tests. The intercept-test variances are then
+moderated with limma using the passing sites. BH correction is applied separately
+for each method within each modality and cohort. The filter screens the precision
+of the estimated slope.
+Estimating the variance prior requires at least three valid site variances, both
+before filtering and, for the moderated intercept test, among the passing sites.
 
 The reported CPTAC analyses used paired data from seven phosphoproteomics cohorts
 and three acetylproteomics cohorts (LUAD, LSCC, and UCEC), without fallback analyses.
@@ -226,11 +262,21 @@ of shape `(PTM records, paired samples)`, containing tumor-minus-normal log2
 differences, then call:
 
 ```python
-from ptmanchor import paired_lm_intercept_test
-intercepts, lambdas, pvals, n_obs = paired_lm_intercept_test(
-    raw_delta, protein_delta, min_n=8
-)
+from ptmanchor import paired_primary_tests, bh_qvalues
+
+result = paired_primary_tests(raw_delta, protein_delta)
+intercepts = result["lm_intercept"]
+lambdas = result["lm_lambda"]
+pvals = result["lm_p"]
+qvals = bh_qvalues(pvals)
+status = result["status"]
 ```
+
+`paired_primary_tests` uses the same paired defaults as the CLI and returns
+unadjusted P values; apply BH correction once over the intended testing family,
+as shown above. `paired_lm_intercept_test` is a lower-level
+API: it does not apply the slope precision filter and is not the recommended
+entry point for the manuscript method.
 
 </details>
 
@@ -248,7 +294,7 @@ Output:
   --output-dir DIR         Output directory (required; no default)
 
 Thresholds:
-  --min-pairs INT          Minimum paired observations per site (default: 8)
+  --min-pairs INT          Minimum complete pairs per site (default: 5; minimum: 3)
   --min-tumor INT          Minimum tumor samples for LM/LMM (default: 20)
   --min-normal INT         Minimum normal samples (default: 8)
   --fdr-cutoff FLOAT       FDR significance cutoff (default: 0.05)
@@ -283,9 +329,13 @@ Fallbacks:
   --min-detection-delta FLOAT
   --min-dual-group-sites-detection INT
 
-Shrinkage (enabled by default):
-  --no-eb                 Disable empirical Bayes variance moderation
-  --no-lambda-shrinkage    Disable paired-model lambda shrinkage
+Paired precision and variance settings:
+  --information-filter STR test (default) | label
+  --eb-backend STR         limma (default) | python | auto
+  --no-eb                  Disable testing-stage variance moderation
+  --no-lambda-shrinkage    Use unshrunk OLS slopes (default)
+  --lambda-shrinkage       Shrink site slopes toward a common mean; requires --information-filter label
+  --paired-diagnostics STR basic (default) | loo | none
 
 Other:
   --version                Show version and exit
@@ -310,7 +360,7 @@ The reported analyses used processed quantification tables from the `umich` sour
 in the `cptac` Python package (v1.5.14). These data are also available through the
 [Proteomic Data Commons](https://pdc.cancer.gov/pdc/cptac-pancancer).
 
-Install the pinned CPTAC loader used for the manuscript example with `pip install -e ".[reproduce]"`.
+Install the pinned CPTAC loader used for this example with `python -m pip install ".[r,reproduce]"`.
 
 ptmanchor takes any PTM and protein matrix in the format above; CPTAC is simply the source
 used in the manuscript. The `cptac` package returns samples as rows and sites as columns, so
@@ -343,7 +393,7 @@ pd.DataFrame({"modality": ["phosphoproteomics"], "ptm_file": ["phospho.tsv"],
 
 ```bash
 ptmanchor --manifest manifest.tsv --protein-file proteome.tsv \
-  --output-dir results/ucec --min-pairs 8 --fdr-cutoff 0.05
+  --output-dir results/ucec --min-pairs 5 --fdr-cutoff 0.05
 ```
 
 Keep every tumor and normal sample rather than pre-filtering to matched pairs: the paired
@@ -354,30 +404,64 @@ tumor and normal samples. For exact manuscript reproduction, see [Backend and re
 
 ## Backend and reproducibility
 
-Empirical Bayes variance moderation uses `limma::squeezeVar` through rpy2 when
-available. A Python moment-matching fallback is used if R/limma is unavailable or
-its call fails. **The two backends are not guaranteed to produce identical results.**
-Exact manuscript reproduction requires the same source tables, R/limma environment,
-and analysis settings, plus the estimability filters in [Result interpretation](#result-interpretation).
+The default `--eb-backend limma` uses `limma::squeezeVar` through rpy2 and raises an
+error if that backend cannot complete. The same backend estimates the filter's
+variance prior. `--no-eb` disables testing-stage variance moderation but still
+estimates the filter prior, so it does not remove the R requirement by itself.
+
+`--eb-backend python` explicitly selects the Python moment-matching approximation.
+`--eb-backend auto` allows a fallback from R to Python with a warning and an audit
+record. These options can give different P values and filter decisions from limma.
+Inspect `eb_audit` and the information-filter audit in `run_config.json` to see
+what actually ran.
+
+### Archived manuscript implementation
+
+For the source used in the manuscript, install the immutable snapshot in a
+separate environment:
 
 ```bash
-pip install -e ".[r]"
-R -e 'if (!requireNamespace("BiocManager", quietly=TRUE)) install.packages("BiocManager"); BiocManager::install("limma")'
+python -m pip install "git+https://github.com/joonan-lab/ptmanchor.git@da5fc3a5f2524ca461c0a8d7df88f91eed2df460#subdirectory=snapshots/0.5.0"
 ```
 
-`run_config.json` records the configured/available backend. In v1.1.2 it does not
-audit every individual R call; an R-call failure can trigger the Python fallback.
-When exact reproduction is required, verify successful R/limma execution.
+The recorded manuscript environment used Python 3.12.7, NumPy 1.26.4, SciPy
+1.13.1, R 4.3.1, rpy2 3.5.11 and limma 3.58.1. The archived package has no pandas
+upper bound; use pandas below 3 for that implementation. Installing its source
+alone does not recreate the numerical environment.
 
-Documentation note for v1.1.2: this guidance supersedes the README in the release
-tag; the tagged source code is unchanged.
+The manuscript's paired settings were:
+
+```text
+--min-pairs 5 --information-filter test --no-lambda-shrinkage
+--eb-backend limma --alternative greater
+--fdr-cutoff 0.05 --min-corrected-delta 0.2
+```
+
+The archived CLI has its original path handling: use absolute PTM paths in its
+manifest. The current package also resolves paths relative to the manifest.
+The current comparison t-tests explicitly use double precision to avoid
+SciPy-version-dependent rounding; old complete-data runs can show small rounding
+differences. Exact manuscript reproduction also requires the same source tables,
+preprocessing and analysis settings.
 
 ## Testing
 
+Install the test dependencies in your development environment and run:
+
 ```bash
-pip install -e ".[test]"
-pytest tests/ -v --cov=ptmanchor
+python -m pip install ".[test]"
+python -m pytest tests/ -v --ignore=tests/test_real_limma.py
 ```
+
+Run the real-limma integration test after the R setup above:
+
+```bash
+python -m pip install ".[test,r]"
+python -m pytest tests/test_real_limma.py -v
+```
+
+CI checks installed-package imports, Python tests and the real-limma path
+separately. Run `ptmanchor --help` for the complete CLI and its current defaults.
 
 ## Citation
 

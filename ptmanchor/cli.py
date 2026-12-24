@@ -5,13 +5,33 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .modeling import (
+    DEFAULT_INFORMATION_FILTER,
+    DEFAULT_MIN_PAIRS,
+    INFORMATION_FILTER_MODES,
+    INFORMATION_SE_THRESHOLD,
+    MIN_PAIRS_FLOOR,
+    validate_min_pairs,
+)
 from .pipeline import run_manifest
+
+
+def _min_pairs_arg(text: str) -> int:
+    """Parse --min-pairs with the engine rule; an invalid value becomes a usage error."""
+    try:
+        value = int(text)
+    except ValueError:
+        value = text
+    try:
+        return validate_min_pairs(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ptmanchor",
-        description="Run protein-adjusted PTM correction for multiple modalities from a manifest.",
+        description="Estimate PTM changes in relation to parent-protein abundance for modalities in a manifest.",
     )
     parser.add_argument(
         "--version", action="version", version=f"%(prog)s {__version__}",
@@ -36,24 +56,52 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Disable empirical Bayes variance shrinkage.",
     )
-    parser.add_argument(
-        "--no-lambda-shrinkage",
-        action="store_true",
-        help="Disable James-Stein lambda shrinkage.",
+    parser.add_argument("--eb-backend", choices=["limma", "python", "auto"], default="limma",
+                        help="EB moderation backend: limma is the strict default; "
+                             "python explicitly selects the approximation; auto allows Python fallback. "
+                             "With --no-eb it still estimates the information-judgment variance prior.")
+    lambda_group = parser.add_mutually_exclusive_group()
+    lambda_group.add_argument(
+        "--lambda-shrinkage",
+        dest="no_lambda_shrinkage",
+        action="store_false",
+        help="Enable James-Stein shrinkage of site slopes for paired inference.",
     )
+    lambda_group.add_argument(
+        "--no-lambda-shrinkage",
+        dest="no_lambda_shrinkage",
+        action="store_true",
+        help="Use site-specific OLS lambda estimates for paired inference (default).",
+    )
+    parser.set_defaults(no_lambda_shrinkage=True)
     parser.add_argument(
         "--alternative",
         choices=["greater", "less", "two-sided"],
         default="greater",
         help=(
-            "Direction of the alternative hypothesis for the PTM-specific "
-            "intercept test. 'greater' (default): one-sided test for "
-            "upregulation (beta > 0). 'less': one-sided test for "
-            "downregulation (beta < 0). 'two-sided': bidirectional "
-            "test (beta != 0)."
+            "Direction of the alternative hypothesis for the model-based "
+            "PTM-specific intercept estimate. 'greater' (default): one-sided test for "
+            "upregulation (beta > 0). 'less': "
+            "one-sided test for downregulation (beta < 0). 'two-sided': "
+            "bidirectional test (beta != 0)."
         ),
     )
-    parser.add_argument("--min-pairs", type=int, default=8, help="Minimum paired observations per site.")
+    parser.add_argument(
+        "--min-pairs", type=_min_pairs_arg, default=DEFAULT_MIN_PAIRS,
+        help=f"Minimum paired observations per site (at least {MIN_PAIRS_FLOOR}; default {DEFAULT_MIN_PAIRS}).",
+    )
+    parser.add_argument(
+        "--information-filter", choices=list(INFORMATION_FILTER_MODES), default=DEFAULT_INFORMATION_FILTER,
+        help=(
+            "How the per-site information judgment is used: 'test' tests only sites whose slope standard error "
+            f"s0/sqrt(Sxx) is below {INFORMATION_SE_THRESHOLD}; 'label' tests every site with enough pairs and "
+            f"reports the judgment only. Default: {DEFAULT_INFORMATION_FILTER}."
+        ),
+    )
+    parser.add_argument(
+        "--paired-diagnostics", choices=["none", "basic", "loo"], default="basic",
+        help="Add paired design diagnostics; loo refits once per patient.",
+    )
     parser.add_argument("--min-tumor", type=int, default=20, help="Minimum tumor observations for sample LM/LMM.")
     parser.add_argument("--min-normal", type=int, default=8, help="Minimum normal observations for sample LM/LMM.")
     parser.add_argument("--fdr-cutoff", type=float, default=0.05, help="FDR cutoff.")
@@ -61,7 +109,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--min-corrected-delta",
         type=float,
         default=0.2,
-        help="Minimum adjusted effect size for true-increase call.",
+        help="Minimum effect-size magnitude for directional site classification (in input units).",
     )
     parser.add_argument("--top-n", type=int, default=50, help="Top N LM hits to save.")
 
@@ -90,12 +138,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--enable-sample-lm",
         action="store_true",
-        help="Run sample-level OLS model: y ~ is_tumor + protein + covariates.",
+        help="Run sample-level OLS; the condition coefficient is conditional on protein and included covariates.",
     )
     parser.add_argument(
         "--enable-sample-lmm",
         action="store_true",
-        help="Run sample-level mixed model with patient random intercept.",
+        help="Run sample-level mixed model; the condition coefficient is conditional on protein and included covariates.",
     )
     parser.add_argument(
         "--max-sites-sample-lm",

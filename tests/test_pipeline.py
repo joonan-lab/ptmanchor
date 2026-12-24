@@ -266,7 +266,8 @@ class TestSampleLmPipeline:
         out_dir.mkdir(exist_ok=True)
         args.output_dir = str(out_dir)
 
-        summary_tsv, _, _ = run_manifest(args)
+        run_manifest(args)
+        summary_tsv = Path(args.output_dir) / "modality_summary.tsv"
         df = pd.read_csv(summary_tsv, sep="\t")
         assert df.iloc[0]["status"] == "ok"
 
@@ -296,7 +297,9 @@ class TestErrorHandling:
         args = copy.copy(mock_args)
         args.manifest = str(manifest_path)
 
-        summary_tsv, _, _ = run_manifest(args)
+        with pytest.raises(RuntimeError, match="No modality completed successfully"):
+            run_manifest(args)
+        summary_tsv = Path(args.output_dir) / "modality_summary.tsv"
         df = pd.read_csv(summary_tsv, sep="\t")
         assert df.iloc[0]["status"] == "skipped_missing_file"
 
@@ -314,7 +317,9 @@ class TestErrorHandling:
         args = copy.copy(mock_args)
         args.manifest = str(manifest_path)
 
-        summary_tsv, _, _ = run_manifest(args)
+        with pytest.raises(RuntimeError, match="No modality completed successfully"):
+            run_manifest(args)
+        summary_tsv = Path(args.output_dir) / "modality_summary.tsv"
         df = pd.read_csv(summary_tsv, sep="\t")
         assert df.iloc[0]["status"] == "skipped_disabled"
 
@@ -441,9 +446,9 @@ class TestMatchingCascadeEndToEnd:
 
         import argparse
         args = argparse.Namespace(
-            min_pairs=2, min_tumor=2, min_normal=2,
+            min_pairs=3, min_tumor=2, min_normal=2,
             fdr_cutoff=0.05, min_corrected_delta=0.2, top_n=10,
-            no_eb=True, no_lambda_shrinkage=True,
+            no_eb=True, no_lambda_shrinkage=True, eb_backend="python",
             enable_sample_lm=False, enable_sample_lmm=False,
             max_sites_sample_lm=0, max_sites_sample_lmm=0, lmm_maxiter=50,
             enable_paired_to_unpaired_fallback=False,
@@ -525,6 +530,11 @@ class TestBidirectionalPipeline:
     def test_two_sided_writes_direction_specific_files(self, mock_args):
         args = copy.deepcopy(mock_args)
         args.alternative = "two-sided"
+        # Keep this output-file regression under the explicit lambda shrinkage setting;
+        # default filtering has separate coverage.
+        args.information_filter = "label"
+        args.no_lambda_shrinkage = False
+        args.eb_backend = "python"
         args.output_dir = str(Path(mock_args.output_dir).parent / "two_sided_files")
 
         df = self._all_sites(args)

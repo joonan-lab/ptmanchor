@@ -24,7 +24,8 @@ def extract_accession(value: object) -> str | None:
 
 
 def canonical_accession(accession: str | None) -> str | None:
-    # Missing values arrive as None or as float NaN depending on the pandas version.
+    # pandas returns float NaN for missing string cells in older versions and
+    # may return other scalar missing types in newer versions.
     if not isinstance(accession, str):
         return None
     if accession.startswith("ENSP") and "." in accession:
@@ -100,12 +101,26 @@ def one_sided_ttest_1samp(
     min_n: int,
     alternative: str = "greater",
 ) -> tuple[np.ndarray, np.ndarray]:
+    """Per-row t-test on paired deltas.
+
+    Parameters
+    ----------
+    matrix : (n_sites, n_pairs) array of paired differences.
+    min_n : minimum number of finite observations required.
+    alternative : {"greater", "less", "two-sided"}
+        Direction of the alternative hypothesis. Default "greater"
+        is the one-sided upregulation test. "less" (downregulation) and
+        "two-sided" (bidirectional) are also supported.
+    """
     _validate_alternative(alternative)
     n = np.sum(np.isfinite(matrix), axis=1).astype(int)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         _stat, pvals = stats.ttest_1samp(
-            matrix,
+            # scipy performs some operations in float32 when given a float32
+            # array. Explicit float64 inputs keep p-value precision stable across
+            # SciPy versions without changing stored effects.
+            np.asarray(matrix, dtype=float),
             popmean=0.0,
             axis=1,
             nan_policy="omit",
@@ -123,6 +138,15 @@ def one_sided_ttest_ind(
     min_normal: int,
     alternative: str = "greater",
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per-row Welch t-test comparing tumor vs normal groups.
+
+    Parameters
+    ----------
+    alternative : {"greater", "less", "two-sided"}
+        Direction of the alternative hypothesis. Default "greater" tests
+        ``tumor > normal``. "less" tests ``tumor < normal``; "two-sided"
+        tests ``tumor != normal``.
+    """
     _validate_alternative(alternative)
     n_t = np.sum(np.isfinite(tumor_matrix), axis=1).astype(int)
     n_n = np.sum(np.isfinite(normal_matrix), axis=1).astype(int)
@@ -146,7 +170,12 @@ def t_pvalue_from_stat(
     df: float,
     alternative: str = "greater",
 ) -> float:
-    """Convert a t-statistic + df into a p-value under the chosen alternative."""
+    """Convert a t-statistic + df into a p-value under the chosen alternative.
+
+    Handles ``df = inf`` by falling back to the standard normal distribution.
+    Used inside the per-site LM test functions to support bidirectional
+    inference on β₀ / β_condition without calling scipy's ttest_* wrappers.
+    """
     _validate_alternative(alternative)
     if np.isinf(df):
         dist = stats.norm
@@ -167,11 +196,16 @@ def classify_hit(
     threshold: float,
     alternative: str = "greater",
 ) -> dict[str, np.ndarray]:
-    """Classify sites into up / down / hit (union) masks by direction.
+    """Classify sites into up / down / changed masks based on direction.
 
-    greater   -> only up populated (effect >= threshold & q <= alpha)
-    less      -> only down populated (effect <= -threshold & q <= alpha)
-    two-sided -> both populated
+    Returns a dict with keys ``"up"``, ``"down"``, ``"hit"`` (union).
+
+    Interpretation per alternative:
+      greater    -> only ``up`` populated (effect >= threshold & q <= alpha)
+      less       -> only ``down`` populated (effect <= -threshold & q <= alpha)
+      two-sided  -> both ``up`` and ``down`` populated; ``hit`` is the union
+
+    Callers that track only the upregulated direction can read ``result["up"]``.
     """
     _validate_alternative(alternative)
     effect = np.asarray(effect, dtype=float)

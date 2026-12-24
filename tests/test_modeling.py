@@ -596,8 +596,8 @@ class TestEdgeCases:
         assert np.all(np.isnan(pvals))
         assert np.all(n_obs == 0)
 
-    def test_paired_lm_zero_protein_variance(self, rng):
-        """When protein_delta has zero variance (constant), should still work."""
+    def test_paired_lm_constant_nonzero_protein_delta_is_unidentifiable(self, rng):
+        """A constant nonzero protein delta confounds intercept and slope."""
         n_sites, n_pairs = 2, 20
         raw_delta = rng.normal(1.0, 0.5, (n_sites, n_pairs)).astype(np.float32)
         # Constant protein delta → sxx = 0
@@ -607,8 +607,9 @@ class TestEdgeCases:
             raw_delta, protein_delta, min_n=5
         )
 
-        # Should still get valid p-values (falls back to mean-only model)
-        assert np.all(np.isfinite(pvals))
+        assert np.all(np.isnan(intercepts))
+        assert np.all(np.isnan(lambdas))
+        assert np.all(np.isnan(pvals))
 
     def test_sample_lm_rank_deficient(self, rng):
         """Rank-deficient design matrix should be handled gracefully."""
@@ -828,7 +829,7 @@ class TestBidirectionalInference:
 
 
 class TestEBBackendEquivalence:
-    """The Python EB implementation must match limma::squeezeVar."""
+    """The Python approximation is compared empirically to limma on synthetic cases."""
 
     def _both_backends(self, s2, df):
         import ptmanchor.modeling as m

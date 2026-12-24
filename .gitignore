@@ -1,5 +1,13 @@
 # Data and results (large files)
 data/
+!tests/data/
+tests/data/*
+!tests/data/legacy_0_4_0/
+tests/data/legacy_0_4_0/*
+!tests/data/legacy_0_4_0/**/
+!tests/data/legacy_0_4_0/**/*.tsv
+!tests/data/legacy_0_4_0/**/*.json
+!tests/data/legacy_0_4_0/**/README.md
 results/
 references/
 

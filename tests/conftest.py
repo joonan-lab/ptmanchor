@@ -140,6 +140,8 @@ def mock_args(tmp_path, synthetic_manifest_tsv, synthetic_protein_tsv):
         min_dual_group_sites_detection=100,
         no_eb=False,
         no_lambda_shrinkage=False,
+        information_filter="label",
+        eb_backend="python",
     )
 
 
@@ -253,4 +255,6 @@ def mock_args_unpaired(tmp_path, synthetic_unpaired_manifest_tsv, synthetic_unpa
         min_dual_group_sites_detection=100,
         no_eb=False,
         no_lambda_shrinkage=False,
+        information_filter="label",
+        eb_backend="python",
     )

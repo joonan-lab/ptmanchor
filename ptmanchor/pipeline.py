@@ -8,13 +8,19 @@ import pandas as pd
 from scipy.stats import fisher_exact
 
 from . import __version__
-
 from .metadata import build_sample_design, encode_covariates
+from .diagnostics import basic_paired_diagnostics, loo_paired_diagnostics
 from .modeling import (
-    _check_rpy2,
+    DEFAULT_INFORMATION_FILTER,
+    INFORMATION_SE_THRESHOLD,
+    EBBackendError,
     paired_lm_intercept_test,
+    paired_primary_tests,
     sample_lm_condition_test,
     sample_lmm_condition_test,
+    validate_information_filter,
+    validate_min_pairs,
+    _validate_eb_backend,
 )
 from .utils import (
     bh_qvalues,
@@ -29,9 +35,14 @@ from .utils import (
     sample_columns,
 )
 
+# Per-modality information-filter record fields copied from paired_primary_tests (the mode is stored once per run).
+_INFORMATION_RECORD_KEYS = (
+    "s0_sq", "s0", "info_prior_df", "n_sites_info_prior", "n_pass", "n_fail", "n_too_few_pairs", "testing_prior",
+)
+
 
 def _primary_gene_symbol(value: object) -> str | None:
-    if value is None or (isinstance(value, float) and np.isnan(value)):
+    if value is None or (isinstance(value, (float, np.floating)) and np.isnan(value)):
         return None
     text = str(value).strip()
     if not text:
@@ -73,14 +84,14 @@ def build_protein_lookup(
         .groupby("protein_accession_canonical", sort=False)[samples]
         .median()
     )
-    # Gene symbol is only the last matching tier, so the column stays optional.
-    protein_gene_symbol = (
-        protein["Gene Symbol"].map(_primary_gene_symbol)
-        if "Gene Symbol" in protein.columns
-        else pd.Series([None] * len(protein))
-    )
     protein_gene = (
-        protein_numeric.assign(protein_gene_symbol=protein_gene_symbol)
+        protein_numeric.assign(
+            protein_gene_symbol=(
+                protein["Gene Symbol"].map(_primary_gene_symbol)
+                if "Gene Symbol" in protein.columns
+                else pd.Series([None] * len(protein), index=protein.index)
+            )
+        )
         .dropna(subset=["protein_gene_symbol"])
         .groupby("protein_gene_symbol", sort=False)[samples]
         .median()
@@ -122,7 +133,17 @@ def run_modality(
     output_dir: Path,
     sample_design_all: pd.DataFrame | None,
     covariates: list[str],
+    eb_audit: list | None = None,
+    information_audit: list | None = None,
 ) -> dict[str, object]:
+    eb_backend = _validate_eb_backend(str(getattr(args, "eb_backend", "limma")))
+    validate_min_pairs(args.min_pairs)
+    information_mode = validate_information_filter(
+        getattr(args, "information_filter", DEFAULT_INFORMATION_FILTER),
+        not getattr(args, "no_lambda_shrinkage", True),
+    )
+    eb_audit = [] if eb_audit is None else eb_audit
+    information_audit = [] if information_audit is None else information_audit
     header = pd.read_csv(ptm_file, sep="\t", nrows=0).columns.tolist()
     ptm_samples = sample_columns(header)
     samples = [c for c in ptm_samples if c in set(protein_samples)]
@@ -207,8 +228,11 @@ def run_modality(
     effective_min_normal = int(args.min_normal)
     testable_label = f"n>={args.min_pairs}"
     paired_testable_raw_strict = 0
+    paired_primary = None
 
     # Direction of the alternative hypothesis for every site-level test.
+    # Default "greater" tests one-sided upregulation; "less" and "two-sided"
+    # are also available for bidirectional discovery.
     alternative = str(getattr(args, "alternative", "greater"))
 
     if paired_mode:
@@ -219,22 +243,19 @@ def run_modality(
 
         raw_pair_delta = ptm_values[:, pair_t_idx] - ptm_values[:, pair_n_idx]
         protein_pair_delta = protein_by_site[:, pair_t_idx] - protein_by_site[:, pair_n_idx]
+        # Paired estimators and diagnostics share finite-value observations.
+        # SciPy's nan omission does not drop infinities, so normalize them here.
+        raw_pair_delta[~np.isfinite(raw_pair_delta)] = np.nan
+        protein_pair_delta[~np.isfinite(protein_pair_delta)] = np.nan
+        paired_diagnostic_arrays = (raw_pair_delta, protein_pair_delta)
         subtract_pair_delta = raw_pair_delta - protein_pair_delta
+        subtract_pair_delta[~np.isfinite(subtract_pair_delta)] = np.nan
 
         raw_p_paired, raw_n_metric_paired = one_sided_ttest_1samp(
             raw_pair_delta, min_n=args.min_pairs, alternative=alternative,
         )
         subtract_p_paired, subtract_n_metric_paired = one_sided_ttest_1samp(
             subtract_pair_delta, min_n=args.min_pairs, alternative=alternative,
-        )
-        # -- Tier 2: Paired linear model (PTM_delta ~ intercept + lambda * protein_delta) --
-        lm_intercept_paired, lm_lambda_paired, lm_p_paired, lm_n_metric_paired = paired_lm_intercept_test(
-            raw_pair_delta,
-            protein_pair_delta,
-            min_n=args.min_pairs,
-            use_eb=not getattr(args, "no_eb", False),
-            lambda_shrinkage=not getattr(args, "no_lambda_shrinkage", False),
-            alternative=alternative,
         )
         paired_testable_raw_strict = int(np.sum(raw_n_metric_paired >= args.min_pairs))
 
@@ -286,21 +307,48 @@ def run_modality(
                 max_sites=0,
                 use_eb=not getattr(args, "no_eb", False),
                 alternative=alternative,
+                eb_backend=eb_backend, eb_audit=eb_audit,
+                eb_context={"model": "sample_lm_condition_test", "modality": modality, "phase": "paired_to_unpaired_fallback"},
             )
             analysis_mode = "forced_unpaired" if force_unpaired else "paired_fallback_unpaired"
             testable_label = f"tumor>={effective_min_tumor},normal>={effective_min_normal}"
         else:
-            raw_p = raw_p_paired
-            subtract_p = subtract_p_paired
-            lm_p = lm_p_paired
-            raw_n_metric = raw_n_metric_paired
-            subtract_n_metric = subtract_n_metric_paired
-            lm_n_metric = lm_n_metric_paired
-            lm_intercept = lm_intercept_paired
-            lm_lambda = lm_lambda_paired
+            paired_primary = paired_primary_tests(
+                raw_pair_delta, protein_pair_delta, min_pairs=args.min_pairs,
+                information_filter=information_mode,
+                use_eb=not getattr(args, "no_eb", False),
+                lambda_shrinkage=not getattr(args, "no_lambda_shrinkage", True),
+                alternative=alternative, eb_backend=eb_backend, eb_audit=eb_audit,
+                information_audit=information_audit, modality=modality,
+            )
+            raw_p = paired_primary["raw_p"]
+            subtract_p = paired_primary["subtract_p"]
+            lm_p = paired_primary["lm_p"]
+            raw_n_metric = paired_primary["raw_n"]
+            subtract_n_metric = paired_primary["subtract_n"]
+            lm_n_metric = paired_primary["lm_n"]
+            lm_intercept = paired_primary["lm_intercept"]
+            lm_lambda = paired_primary["lm_lambda"]
             analysis_mode = "paired"
             testable_label = f"n>={args.min_pairs}"
+            # Paired effect columns and raw/subtraction classifications must
+            # describe the same finite pair deltas used by their paired tests.
+            # Protein is descriptive on its own finite paired observations;
+            # it is not restricted to the joint PTM/protein LM subset.
+            def finite_pair_mean(values: np.ndarray) -> np.ndarray:
+                finite = np.isfinite(values)
+                count = finite.sum(axis=1)
+                total = np.where(finite, values, 0.0).sum(axis=1)
+                return np.divide(
+                    total, count, out=np.full(total.shape, np.nan, dtype=float),
+                    where=count > 0,
+                )
+
+            raw_mean_delta = finite_pair_mean(raw_pair_delta)
+            subtract_mean_delta = finite_pair_mean(subtract_pair_delta)
+            protein_mean_delta = finite_pair_mean(protein_pair_delta)
     else:
+        paired_diagnostic_arrays = None
         raw_p, raw_n_t, raw_n_n = one_sided_ttest_ind(
             raw_t,
             raw_n_matrix,
@@ -328,7 +376,8 @@ def run_modality(
             min_normal=effective_min_normal,
             max_sites=0,
             use_eb=not getattr(args, "no_eb", False),
-            alternative=alternative,
+            alternative=alternative, eb_backend=eb_backend, eb_audit=eb_audit,
+            eb_context={"model": "sample_lm_condition_test", "modality": modality, "phase": "unpaired_primary"},
         )
         analysis_mode = "unpaired"
         testable_label = f"tumor>={effective_min_tumor},normal>={effective_min_normal}"
@@ -345,8 +394,19 @@ def run_modality(
     raw_q = bh_qvalues(raw_p)
     subtract_q = bh_qvalues(subtract_p)
     lm_q = bh_qvalues(lm_p)
+    if paired_primary is not None:
+        bh_m = {
+            "raw": int(np.isfinite(raw_p).sum()),
+            "subtract": int(np.isfinite(subtract_p).sum()),
+            "lm": int(np.isfinite(lm_p).sum()),
+        }
+    else:
+        bh_m = None
 
-    # Direction-aware classification; "hit" is the union of up and down.
+    # Direction-aware classification.
+    #   - "greater": only the up direction is populated.
+    #   - "less":    only the down direction is populated.
+    #   - "two-sided": both directions populated; "hit" = union.
     raw_cls = classify_hit(
         raw_mean_delta, raw_q, alpha=args.fdr_cutoff,
         threshold=args.min_corrected_delta, alternative=alternative,
@@ -370,14 +430,25 @@ def run_modality(
     lm_down = lm_cls["down"]
     lm_hit = lm_cls["hit"]
 
-    # Aggregate "true" mask = hit in the tested direction(s).
+    # Aggregate "true" mask = hit in the tested direction(s). Under the default
+    # alternative="greater" this is the up-direction hit.
     subtract_true = subtract_hit
     lm_true = lm_hit
 
-    # Operational non-retention after correction. The historical output-column
-    # name is retained for backward compatibility.
+    # These field names describe non-retention, not biological causation.
+    # An unestimable LM result must not be classified as non-retention.
+    lm_testable = np.isfinite(lm_intercept) & np.isfinite(lm_q)
     protein_driven_subtract = raw_hit & (~subtract_hit)
-    protein_driven_lm = raw_hit & (~lm_hit)
+    protein_driven_lm = raw_hit & lm_testable & (~lm_hit)
+
+    # Raw-up partition used for reporting retention after correction. Keep
+    # these counts distinct from ``true_increase_*``, which count every
+    # corrected positive site irrespective of its raw classification.
+    raw_up_retained_subtract = raw_up & subtract_up
+    raw_up_not_retained_subtract = raw_up & (~subtract_up)
+    raw_up_retained_lm = raw_up & lm_up
+    raw_up_not_retained_lm = raw_up & lm_testable & (~lm_up)
+    raw_up_not_testable_lm = raw_up & (~lm_testable)
 
     detection_rate_t = np.full(n_sites, np.nan, dtype=np.float32)
     detection_rate_n = np.full(n_sites, np.nan, dtype=np.float32)
@@ -416,7 +487,10 @@ def run_modality(
                 protein_detection_delta = protein_detection_rate_t - protein_detection_rate_n
                 detection_corrected_delta = detection_delta - protein_detection_delta
 
-                # Fisher exact direction mirrors the site-level alternative.
+                # Fisher exact test direction mirrors the site-level
+                # alternative. "greater" (default): enrichment in tumor;
+                # "less": enrichment in normal; "two-sided": differential
+                # detection in either direction.
                 fisher_alt = "greater" if alternative == "greater" else (
                     "less" if alternative == "less" else "two-sided"
                 )
@@ -488,7 +562,8 @@ def run_modality(
             min_normal=effective_min_normal,
             max_sites=args.max_sites_sample_lm,
             use_eb=not getattr(args, "no_eb", False),
-            alternative=alternative,
+            alternative=alternative, eb_backend=eb_backend, eb_audit=eb_audit,
+            eb_context={"model": "sample_lm_condition_test", "modality": modality, "phase": "optional_sample_lm"},
         )
         lm_sample_q = bh_qvalues(lm_sample_p)
         lm_sample_cls = classify_hit(
@@ -549,6 +624,47 @@ def run_modality(
     results["subtract_q_bh"] = subtract_q
     results["lm_p_intercept_one_sided"] = lm_p
     results["lm_q_bh"] = lm_q
+    results["is_lm_testable"] = lm_testable
+    if paired_primary is not None:
+        results["lm_sxx"] = paired_primary["lm_sxx"]
+        results["lm_protein_delta_mean"] = paired_primary["lm_xbar"]
+        results["lm_residual_var"] = paired_primary["lm_residual_var"]
+        results["lm_residual_df"] = paired_primary["lm_residual_df"]
+        results["lm_info_se_lambda"] = paired_primary["info_se"]
+        results["lm_info_pass"] = paired_primary["info_pass"]
+        results["paired_test_status"] = paired_primary["status"]
+    else:
+        for column in ("lm_sxx", "lm_protein_delta_mean", "lm_residual_var", "lm_residual_df", "lm_info_se_lambda"):
+            results[column] = np.full(n_sites, np.nan, dtype=float)
+        results["lm_info_pass"] = np.full(n_sites, None, dtype=object)
+        results["paired_test_status"] = np.full(n_sites, "not_applicable", dtype=object)
+    diagnostic_mode = str(getattr(args, "paired_diagnostics", "basic"))
+    if diagnostic_mode != "none":
+        if analysis_mode == "paired" and paired_diagnostic_arrays is not None:
+            diagnostic_values = basic_paired_diagnostics(
+                *paired_diagnostic_arrays, min_n=int(args.min_pairs))
+            if diagnostic_mode == "loo":
+                diagnostic_values.update(loo_paired_diagnostics(
+                    *paired_diagnostic_arrays, min_n=int(args.min_pairs),
+                    lambda_shrinkage=not getattr(args, "no_lambda_shrinkage", True)))
+        else:
+            diagnostic_values = basic_paired_diagnostics(
+                np.full((n_sites, 1), np.nan), np.full((n_sites, 1), np.nan),
+                min_n=int(args.min_pairs))
+            diagnostic_values["diag_status"][:] = "not_applicable"
+            diagnostic_values["diag_joint_finite_n"] = np.full(n_sites, np.nan)
+            diagnostic_values["diag_slope_estimable"] = np.full(n_sites, np.nan)
+            if diagnostic_mode == "loo":
+                diagnostic_values.update({
+                    "diag_loo_n_evaluable": np.full(n_sites, np.nan),
+                    "diag_loo_n_failed": np.full(n_sites, np.nan),
+                    "diag_loo_lambda_n_evaluable": np.full(n_sites, np.nan),
+                    "diag_loo_beta_max_abs_change": np.full(n_sites, np.nan),
+                    "diag_loo_lambda_max_abs_change": np.full(n_sites, np.nan),
+                    "diag_loo_status": np.full(n_sites, "not_applicable", dtype=object),
+                })
+        for name, values in diagnostic_values.items():
+            results[name] = values
     results["detection_rate_tumor"] = detection_rate_t
     results["detection_rate_normal"] = detection_rate_n
     results["protein_detection_rate_tumor"] = protein_detection_rate_t
@@ -633,6 +749,32 @@ def run_modality(
     lmm_hits.to_csv(lmm_path, sep="\t", index=False)
     top_hits.to_csv(top_path, sep="\t", index=False)
 
+    if paired_primary is not None:
+        record = paired_primary["record"]
+        information_record = {"applied": True, **{key: record[key] for key in _INFORMATION_RECORD_KEYS}, "bh_m": bh_m}
+        information_summary = {
+            "information_filter_mode": record["mode"],
+            "info_s0_sq": record["s0_sq"],
+            "info_n_pass": record["n_pass"],
+            "info_n_fail": record["n_fail"],
+            "info_n_too_few_pairs": record["n_too_few_pairs"],
+            "bh_m_raw": bh_m["raw"],
+            "bh_m_subtract": bh_m["subtract"],
+            "bh_m_lm": bh_m["lm"],
+        }
+    else:
+        information_record = {"applied": False, **{key: None for key in _INFORMATION_RECORD_KEYS}, "bh_m": None}
+        information_summary = {
+            "information_filter_mode": None,
+            "info_s0_sq": None,
+            "info_n_pass": None,
+            "info_n_fail": None,
+            "info_n_too_few_pairs": None,
+            "bh_m_raw": None,
+            "bh_m_subtract": None,
+            "bh_m_lm": None,
+        }
+
     summary_lines = [
         f"modality: {modality}",
         f"ptm_file: {ptm_file}",
@@ -665,14 +807,15 @@ def run_modality(
         f"raw_up_sites: {int(np.sum(raw_up))}",
         f"raw_down_sites: {int(np.sum(raw_down))}",
         f"raw_hit_sites: {int(np.sum(raw_hit))}",
-        f"true_increase_subtract: {int(np.sum(subtract_up))}",
-        f"true_decrease_subtract: {int(np.sum(subtract_down))}",
-        f"true_subtract_hits: {int(np.sum(subtract_true))}",
+        f"true_increase_subtract: {int(np.sum(subtract_true))}",
+        f"raw_up_retained_subtract: {int(np.sum(raw_up_retained_subtract))}",
+        f"raw_up_not_retained_subtract: {int(np.sum(raw_up_not_retained_subtract))}",
         f"true_subtract_up: {int(np.sum(subtract_up))}",
         f"true_subtract_down: {int(np.sum(subtract_down))}",
-        f"true_increase_lm: {int(np.sum(lm_up))}",
-        f"true_decrease_lm: {int(np.sum(lm_down))}",
-        f"true_lm_hits: {int(np.sum(lm_true))}",
+        f"true_increase_lm: {int(np.sum(lm_true))}",
+        f"raw_up_retained_lm: {int(np.sum(raw_up_retained_lm))}",
+        f"raw_up_not_retained_lm: {int(np.sum(raw_up_not_retained_lm))}",
+        f"raw_up_not_testable_lm: {int(np.sum(raw_up_not_testable_lm))}",
         f"true_lm_up: {int(np.sum(lm_up))}",
         f"true_lm_down: {int(np.sum(lm_down))}",
         f"true_increase_sample_lm: {int(np.sum(lm_sample_true))}",
@@ -684,16 +827,13 @@ def run_modality(
         f"subtract_only_true: {int(np.sum(subtract_only))}",
         f"lm_only_true: {int(np.sum(lm_only))}",
         f"all_sites_table: {all_path}",
-        f"true_subtract_up_table: {subtract_path}",
-        f"true_subtract_down_table: {subtract_down_path}",
-        f"true_subtract_hits_table: {subtract_hits_path}",
-        f"true_lm_up_table: {lm_path}",
-        f"true_lm_down_table: {lm_down_path}",
-        f"true_lm_hits_table: {lm_hits_path}",
+        f"true_subtract_table: {subtract_path}",
+        f"true_lm_table: {lm_path}",
         f"true_detection_table: {detection_path}",
         f"true_sample_lm_table: {lm_sample_path}",
         f"true_sample_lmm_table: {lmm_path}",
         f"top_lm_table: {top_path}",
+        *[f"{name}: {value}" for name, value in information_summary.items()],
     ]
     summary_path.write_text("\n".join(summary_lines), encoding="utf-8")
 
@@ -727,14 +867,15 @@ def run_modality(
         "raw_up_sites": int(np.sum(raw_up)),
         "raw_down_sites": int(np.sum(raw_down)),
         "raw_hit_sites": int(np.sum(raw_hit)),
-        "true_increase_subtract": int(np.sum(subtract_up)),
-        "true_decrease_subtract": int(np.sum(subtract_down)),
-        "true_subtract_hits": int(np.sum(subtract_true)),
+        "true_increase_subtract": int(np.sum(subtract_true)),
+        "raw_up_retained_subtract": int(np.sum(raw_up_retained_subtract)),
+        "raw_up_not_retained_subtract": int(np.sum(raw_up_not_retained_subtract)),
         "true_subtract_up": int(np.sum(subtract_up)),
         "true_subtract_down": int(np.sum(subtract_down)),
-        "true_increase_lm": int(np.sum(lm_up)),
-        "true_decrease_lm": int(np.sum(lm_down)),
-        "true_lm_hits": int(np.sum(lm_true)),
+        "true_increase_lm": int(np.sum(lm_true)),
+        "raw_up_retained_lm": int(np.sum(raw_up_retained_lm)),
+        "raw_up_not_retained_lm": int(np.sum(raw_up_not_retained_lm)),
+        "raw_up_not_testable_lm": int(np.sum(raw_up_not_testable_lm)),
         "true_lm_up": int(np.sum(lm_up)),
         "true_lm_down": int(np.sum(lm_down)),
         "true_increase_sample_lm": int(np.sum(lm_sample_true)),
@@ -746,10 +887,29 @@ def run_modality(
         "subtract_only_true": int(np.sum(subtract_only)),
         "lm_only_true": int(np.sum(lm_only)),
         "summary_file": str(summary_path),
+        **information_summary,
+        "information_filter": information_record,
     }
 
 
+def _json_safe(value):
+    """Return value with NaN and infinite floats replaced by None, for strict JSON."""
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, (float, np.floating)) and not np.isfinite(value):
+        return None
+    return value
+
+
 def run_manifest(args) -> tuple[Path, Path, Path]:
+    eb_backend = _validate_eb_backend(str(getattr(args, "eb_backend", "limma")))
+    validate_min_pairs(args.min_pairs)
+    information_mode = validate_information_filter(
+        getattr(args, "information_filter", DEFAULT_INFORMATION_FILTER),
+        not getattr(args, "no_lambda_shrinkage", True),
+    )
     manifest_path = Path(args.manifest)
     protein_file = Path(args.protein_file)
     output_dir = Path(args.output_dir)
@@ -774,6 +934,10 @@ def run_manifest(args) -> tuple[Path, Path, Path]:
     )
 
     summary_rows: list[dict[str, object]] = []
+    eb_audit: list[dict[str, object]] = []
+    information_audit: list[dict[str, object]] = []
+    information_modalities: dict[str, object] = {}
+    fatal_eb: EBBackendError | None = None
     for _, row in manifest.iterrows():
         modality = str(row["modality"]).strip()
         enabled = parse_bool(row["enabled"], default=True) if "enabled" in manifest.columns else True
@@ -815,7 +979,13 @@ def run_manifest(args) -> tuple[Path, Path, Path]:
                 output_dir=output_dir,
                 sample_design_all=sample_design,
                 covariates=covariates,
+                eb_audit=eb_audit,
+                information_audit=information_audit,
             )
+        except EBBackendError as exc:
+            fatal_eb = exc
+            summary_rows.append({"modality": modality, "status": "failed", "ptm_file": str(ptm_file), "reason": str(exc)})
+            break
         except Exception as exc:  # pragma: no cover
             row_summary = {
                 "modality": modality,
@@ -823,6 +993,8 @@ def run_manifest(args) -> tuple[Path, Path, Path]:
                 "ptm_file": str(ptm_file),
                 "reason": str(exc),
             }
+        if "information_filter" in row_summary:
+            information_modalities[modality] = row_summary.pop("information_filter")
         summary_rows.append(row_summary)
 
     summary_df = pd.DataFrame(summary_rows)
@@ -849,25 +1021,36 @@ def run_manifest(args) -> tuple[Path, Path, Path]:
         f"n_modalities_failed: {n_failed}",
         "",
         f"summary_table: {summary_tsv}",
+        f"information_filter: mode={information_mode}, threshold_se_lambda={INFORMATION_SE_THRESHOLD}",
     ]
     summary_txt.write_text("\n".join(lines), encoding="utf-8")
 
     run_meta = {
-        "ptmanchor_version": __version__,
         "manifest": str(manifest_path),
         "protein_file": str(protein_file),
         "output_dir": str(output_dir),
         "alternative": str(getattr(args, "alternative", "greater")),
-        # Record the backend for provenance even though the implementations agree.
-        "eb_backend": (
-            "disabled" if getattr(args, "no_eb", False)
-            else ("limma" if _check_rpy2() else "python")
-        ),
-        "eb_enabled": not bool(getattr(args, "no_eb", False)),
-        "lambda_shrinkage_enabled": not bool(
-            getattr(args, "no_lambda_shrinkage", False)
-        ),
         "min_pairs": args.min_pairs,
+        "paired_diagnostics": str(getattr(args, "paired_diagnostics", "basic")),
+        "use_eb": not getattr(args, "no_eb", False),
+        "eb_backend_requested": eb_backend,
+        "eb_status": "failed" if fatal_eb else ("completed_with_modality_errors" if n_failed else "completed"),
+        "eb_audit": eb_audit,
+        "eb_no_eb_note": (
+            "--no-eb disables variance moderation of paired intercept tests; the information judgment still estimates its variance prior using eb_backend."
+            if getattr(args, "no_eb", False) else None
+        ),
+        "lambda_shrinkage": not getattr(args, "no_lambda_shrinkage", True),
+        "paired_inference": {
+            "estimator": (
+                "legacy_lambda_shrinkage"
+                if not getattr(args, "no_lambda_shrinkage", True)
+                else "site_specific_ols"
+            ),
+            "lambda_shrinkage": not getattr(args, "no_lambda_shrinkage", True),
+            "variance_eb_requested": not getattr(args, "no_eb", False),
+            "scope": "requested paired primary configuration; may not be used for unpaired or fallback analyses",
+        },
         "min_tumor": args.min_tumor,
         "min_normal": args.min_normal,
         "fdr_cutoff": args.fdr_cutoff,
@@ -892,6 +1075,22 @@ def run_manifest(args) -> tuple[Path, Path, Path]:
         "force_detection_fallback": args.force_detection_fallback,
         "min_detection_delta": args.min_detection_delta,
         "min_dual_group_sites_detection": args.min_dual_group_sites_detection,
+        "package_version": __version__,
+        "information_filter": _json_safe({
+            "mode": information_mode,
+            "threshold_se_lambda": INFORMATION_SE_THRESHOLD,
+            "rule": "pass if n >= min_pairs and s0 / sqrt(Sxx) < threshold_se_lambda",
+            "s0_source": "prior variance (limma squeezeVar var.prior, or the explicitly selected Python approximation) of per-site OLS residual variances for sites with n >= min_pairs, before lambda shrinkage and variance moderation; estimated in both filter modes and also with --no-eb",
+            "audit": information_audit,
+            "modalities": information_modalities,
+        }),
     }
     run_config.write_text(json.dumps(run_meta, indent=2), encoding="utf-8")
+    if fatal_eb is not None:
+        raise fatal_eb
+    if n_ok == 0:
+        raise RuntimeError(
+            "No modality completed successfully; see modality_summary.tsv and summary.txt "
+            f"under {output_dir}."
+        )
     return summary_tsv, summary_txt, run_config
