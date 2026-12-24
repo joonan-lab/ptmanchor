@@ -1043,7 +1043,7 @@ def run_manifest(args) -> tuple[Path, Path, Path]:
         "lambda_shrinkage": not getattr(args, "no_lambda_shrinkage", True),
         "paired_inference": {
             "estimator": (
-                "legacy_lambda_shrinkage"
+                "lambda_shrinkage"
                 if not getattr(args, "no_lambda_shrinkage", True)
                 else "site_specific_ols"
             ),

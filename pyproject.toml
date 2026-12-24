@@ -40,7 +40,7 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest", "pytest-cov"]
-r = ["rpy2>=3.5"]
+r = ["rpy2>=3.5,<3.6"]
 reproduce = ["cptac==1.5.14"]
 
 [project.scripts]

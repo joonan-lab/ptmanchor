@@ -529,4 +529,4 @@ def test_missing_pipeline_lambda_setting_defaults_to_unshrunk_and_records_reques
     legacy_config = pd.read_json(Path(legacy.output_dir) / "run_config.json", typ="series")
     assert legacy_config["lambda_shrinkage"] is True
     assert legacy_config["paired_inference"]["lambda_shrinkage"] is True
-    assert legacy_config["paired_inference"]["estimator"] == "legacy_lambda_shrinkage"
+    assert legacy_config["paired_inference"]["estimator"] == "lambda_shrinkage"

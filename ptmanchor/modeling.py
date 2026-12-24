@@ -263,7 +263,7 @@ def validate_information_filter(mode, lambda_shrinkage) -> str:
         )
     if mode == "test" and lambda_shrinkage:
         raise ValueError(
-            "information_filter 'test' cannot be combined with legacy lambda shrinkage; "
+            "information_filter 'test' cannot be combined with lambda shrinkage; "
             "use information_filter 'label' to run the shrinkage path"
         )
     return mode

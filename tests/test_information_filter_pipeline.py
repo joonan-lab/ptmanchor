@@ -88,7 +88,7 @@ GROUPS = {"H": (10, X_H, True), "L": (10, X_L, True), "U": (5, X_H, False)}
 EXPECTED_COUNTS = {"n_pass": GROUPS["H"][0], "n_fail": GROUPS["L"][0], "n_too_few_pairs": GROUPS["U"][0]}
 
 INVALID_SETTINGS = [
-    ({"information_filter": "test", "no_lambda_shrinkage": False}, "cannot be combined with legacy lambda shrinkage"),
+    ({"information_filter": "test", "no_lambda_shrinkage": False}, "cannot be combined with lambda shrinkage"),
     ({"information_filter": "other"}, "information_filter must be one of"),
     ({"min_pairs": MIN_PAIRS_FLOOR - 1}, "min_pairs must be an integer"),
 ]

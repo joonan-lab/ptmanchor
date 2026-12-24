@@ -15,18 +15,6 @@ references/
 examples/demo_data/
 examples/demo_results/
 
-# Analysis data and results (reproducible via scripts)
-analysis/data/
-analysis/results/
-
-# Local manuscript files
-manuscript/
-scripts/
-
-# Local planning files
-plans/
-
-
 # Virtual environments
 .venv*/
 
