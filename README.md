@@ -2,9 +2,32 @@
 
 **Protein-anchored correction for multi-PTM proteomics cohorts**
 
+[![version](https://img.shields.io/badge/version-2.0.0-blue)](https://github.com/joonan-lab/ptmanchor/tree/v2.0.0)
+[![python](https://img.shields.io/badge/python-%E2%89%A53.10-green)](pyproject.toml)
+[![tests](https://github.com/joonan-lab/ptmanchor/actions/workflows/tests.yml/badge.svg)](https://github.com/joonan-lab/ptmanchor/actions/workflows/tests.yml)
+[![license](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
+
 A change in PTM-site abundance can reflect a PTM-specific change, a change in parent-protein abundance, or both. `ptmanchor` estimates site-specific protein–PTM coupling and separates the estimated protein contribution from the PTM-specific change. Protein adjustment addresses PTM-specific changes and complements, rather than replaces, the unadjusted PTM readout.
 
-[Quick start](#quick-start) | [Input format](#input-format) | [Results](#output-format) | [Method](#method-overview) | [Advanced usage](#advanced-usage)
+| | |
+|---|---|
+| Package | `ptmanchor` 2.0.0 |
+| Requirements | Python >= 3.10; R with `limma` for the default analysis |
+| Input | PTM-site and parent-protein abundance tables from paired samples, such as tumors and matched normal tissue |
+| License | MIT |
+
+This repository also holds the source and the simulation benchmark used in the manuscript
+([Reproducing the paper](#reproducing-the-paper)).
+
+| Folder | Content |
+|---|---|
+| [`ptmanchor/`](ptmanchor) | package source |
+| [`examples/`](examples) | generator for the synthetic demo data used in [Quick start](#quick-start) |
+| [`tests/`](tests) | automated tests run by continuous integration ([Testing](#testing)) |
+| [`snapshots/0.5.0/`](snapshots/0.5.0) | unchanged source of the version used for the manuscript |
+| [`benchmarks/synthetic-paired-r2/`](benchmarks/synthetic-paired-r2/README.md) | paired simulation benchmark of the manuscript |
+
+[Quick start](#quick-start) | [Input format](#input-format) | [Results](#output-format) | [Method](#method-overview) | [Advanced usage](#advanced-usage) | [Reproducing the paper](#reproducing-the-paper)
 
 ## Installation
 
@@ -34,33 +57,11 @@ The default analysis stops if limma is unavailable or fails. A Python
 approximation is available by explicitly passing `--eb-backend python`; it is
 not an exact substitute for the manuscript's limma analysis.
 
-### Updating from 1.1.2
-
-The paired defaults have changed:
-
-| Setting | 1.1.2 | 2.0.0 |
-|---|---|---|
-| Minimum complete pairs per site | 8 | 5 |
-| Site-specific slope | Shrunk toward a common mean | Unshrunk OLS estimate |
-| Slope precision filter | Absent | Applied before testing |
-| Variance moderation | Automatic R/Python selection | Strict limma, with backend audit |
-
-These changes can alter which sites are tested and their results. Keep earlier
-outputs with their package version and settings. Slope shrinkage remains
-available with `--information-filter label --lambda-shrinkage`; set
-`--min-pairs 8` explicitly if retaining the old sample-count threshold. Exact
-reproduction of an old release requires that release and its numerical environment.
-
-The unchanged source used for the manuscript is retained in
-[`snapshots/0.5.0`](snapshots/0.5.0), with its file hashes in
-[`SNAPSHOT_MANIFEST.json`](snapshots/0.5.0/SNAPSHOT_MANIFEST.json).
-See [Backend and reproducibility](#backend-and-reproducibility) for the archived
-installation and manuscript settings. The paired simulation benchmark is in
-[`benchmarks/synthetic-paired-r2/`](benchmarks/synthetic-paired-r2/README.md).
+Upgrading from 1.1.2? The paired defaults changed in 2.0.0; see [CHANGELOG.md](CHANGELOG.md).
 
 ## Quick Start
 
-### Try the synthetic demo
+### Step 1. Try the synthetic demo
 
 The repository includes a deterministic paired dataset generator. From the repository root:
 
@@ -77,7 +78,7 @@ This exercises protein matching, unshrunk paired regression, the slope precision
 filter, limma variance moderation, BH correction and direction-specific outputs
 using synthetic data. It does not reproduce the manuscript datasets.
 
-### Run your own data
+### Step 2. Run your own data
 
 Prepare the following files:
 
@@ -98,9 +99,9 @@ ptmanchor \
   --fdr-cutoff 0.05
 ```
 
-Choose a [test direction](#test-direction) and see [Output Format](#output-format) to read the results.
+Choose a [test direction](#step-3-choose-a-test-direction) and see [Output Format](#output-format) to read the results.
 
-### Test Direction
+### Step 3. Choose a test direction
 
 By default every site-level test is one-sided for upregulation (`H1: β₀ > 0`). Set
 `--alternative` to test the opposite direction (`less`) or both (`two-sided`), which
@@ -398,11 +399,11 @@ ptmanchor --manifest manifest.tsv --protein-file proteome.tsv \
 
 Keep every tumor and normal sample rather than pre-filtering to matched pairs: the paired
 model selects its own pairs, while unpaired and detection analyses, when selected, use the available
-tumor and normal samples. For exact manuscript reproduction, see [Backend and reproducibility](#backend-and-reproducibility).
+tumor and normal samples. For exact manuscript reproduction, see [Reproducing the paper](#reproducing-the-paper).
 
 </details>
 
-## Backend and reproducibility
+## Variance-moderation backend
 
 The default `--eb-backend limma` uses `limma::squeezeVar` through rpy2 and raises an
 error if that backend cannot complete. The same backend estimates the filter's
@@ -415,10 +416,35 @@ record. These options can give different P values and filter decisions from limm
 Inspect `eb_audit` and the information-filter audit in `run_config.json` to see
 what actually ran.
 
-### Archived manuscript implementation
+## Testing
 
-For the source used in the manuscript, install the immutable snapshot in a
-separate environment:
+Install the test dependencies in your development environment and run:
+
+```bash
+python -m pip install ".[test]"
+python -m pytest tests/ -v --ignore=tests/test_real_limma.py
+```
+
+Run the real-limma integration test after the R setup above:
+
+```bash
+python -m pip install ".[test,r]"
+python -m pytest tests/test_real_limma.py -v
+```
+
+CI checks installed-package imports, Python tests and the real-limma path
+separately. Run `ptmanchor --help` for the complete CLI and its current defaults.
+
+## Reproducing the paper
+
+| Folder | Content |
+|---|---|
+| [`snapshots/0.5.0/`](snapshots/0.5.0) | unchanged source of ptmanchor 0.5.0, the version that produced the manuscript results; file hashes are in [`SNAPSHOT_MANIFEST.json`](snapshots/0.5.0/SNAPSHOT_MANIFEST.json) |
+| [`benchmarks/synthetic-paired-r2/`](benchmarks/synthetic-paired-r2/README.md) | paired simulation benchmark comparing ptmanchor 0.5.0 with unadjusted, subtraction, unit-coupling, MSstatsPTM and msqrob2 tests; its README gives the commands, scenarios and scoring |
+
+The reported numbers come from the snapshot. Version 2.0.0 uses the same paired settings by default.
+
+To use the manuscript version, install the snapshot in a separate environment:
 
 ```bash
 python -m pip install "git+https://github.com/joonan-lab/ptmanchor.git@da5fc3a5f2524ca461c0a8d7df88f91eed2df460#subdirectory=snapshots/0.5.0"
@@ -443,25 +469,6 @@ The current comparison t-tests explicitly use double precision to avoid
 SciPy-version-dependent rounding; old complete-data runs can show small rounding
 differences. Exact manuscript reproduction also requires the same source tables,
 preprocessing and analysis settings.
-
-## Testing
-
-Install the test dependencies in your development environment and run:
-
-```bash
-python -m pip install ".[test]"
-python -m pytest tests/ -v --ignore=tests/test_real_limma.py
-```
-
-Run the real-limma integration test after the R setup above:
-
-```bash
-python -m pip install ".[test,r]"
-python -m pytest tests/test_real_limma.py -v
-```
-
-CI checks installed-package imports, Python tests and the real-limma path
-separately. Run `ptmanchor --help` for the complete CLI and its current defaults.
 
 ## Citation
 
