@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: "If you use ptmanchor, please cite the software and accompanying manuscript."
 title: "ptmanchor: protein-anchored correction for PTM proteomics"
 type: software
-version: 1.1.2
-date-released: 2026-08-08
+version: 2.0.0
+date-released: 2026-12-24
 authors:
   - family-names: Jeong
     given-names: Ha-Eun
@@ -22,7 +22,7 @@ repository-code: "https://github.com/joonan-lab/ptmanchor"
 license: MIT
 preferred-citation:
   type: article
-  title: "ptmanchor: per-site protein-anchored correction refines PTM-specific quantification in multi-cohort cancer proteomics"
+  title: "ptmanchor: site-specific adjustment of post-translational modification changes for parent-protein abundance in paired proteomic data"
   authors:
     - family-names: Jeong
       given-names: Ha-Eun

@@ -467,7 +467,7 @@ separately. Run `ptmanchor --help` for the complete CLI and its current defaults
 
 If you use ptmanchor in your research, please cite:
 
-> Jeong et al. (2026). ptmanchor: per-site protein-anchored correction refines PTM-specific quantification in multi-cohort cancer proteomics. [Under review]
+> Jeong et al. (2026). ptmanchor: site-specific adjustment of post-translational modification changes for parent-protein abundance in paired proteomic data. [Under review]
 
 ## Contact
 
