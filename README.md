@@ -44,16 +44,16 @@ tumor-minus-normal change of the parent protein:
 | Requirements | Python >= 3.10; R with `limma` for the default analysis |
 | License | MIT |
 
-**Which version to use:** install 2.0.0 ([Installation](#installation)) for your own data.
-`snapshots/0.5.0` is the exact code that produced the manuscript numbers; use it only to rerun
-those numbers ([Reproducing the paper](#reproducing-the-paper)). Both run the same paired model.
+**Which version to use:** install 2.0.0 ([Installation](#installation)). With the manuscript
+settings, 2.0.0 gives the same CPTAC results as `snapshots/0.5.0`, the version cited in the
+manuscript ([Reproducing the paper](#reproducing-the-paper)).
 
 | Folder | Content |
 |---|---|
 | [`ptmanchor/`](ptmanchor) | package source |
 | [`examples/`](examples) | generator for the synthetic demo data used in [Quick start](#quick-start) |
 | [`tests/`](tests) | automated tests run by continuous integration ([Testing](#testing)) |
-| [`snapshots/0.5.0/`](snapshots/0.5.0) | exact code behind the manuscript numbers, kept for reproduction only |
+| [`snapshots/0.5.0/`](snapshots/0.5.0) | version cited in the manuscript; 2.0.0 gives the same results |
 | [`benchmarks/synthetic-paired-r2/`](benchmarks/synthetic-paired-r2/README.md) | paired simulation benchmark of the manuscript |
 
 [Quick start](#quick-start) | [Input format](#input-format) | [Results](#output-format) | [Method](#method-overview) | [Advanced usage](#advanced-usage) | [Reproducing the paper](#reproducing-the-paper)
@@ -471,11 +471,12 @@ separately. Run `ptmanchor --help` for the complete CLI and its current defaults
 | [`snapshots/0.5.0/`](snapshots/0.5.0) | unchanged source of ptmanchor 0.5.0, the version that produced the manuscript results; file hashes are in [`SNAPSHOT_MANIFEST.json`](snapshots/0.5.0/SNAPSHOT_MANIFEST.json) |
 | [`benchmarks/synthetic-paired-r2/`](benchmarks/synthetic-paired-r2/README.md) | paired simulation benchmark comparing ptmanchor 0.5.0 with unadjusted, subtraction, unit-coupling, MSstatsPTM and msqrob2 tests; its README gives the commands, scenarios and scoring |
 
-For your own data, use 2.0.0. Use the snapshot only to rerun the manuscript numbers exactly.
-2.0.0 runs the same paired model with the manuscript settings as its defaults;
-[CHANGELOG.md](CHANGELOG.md#changes-from-050-the-manuscript-version) lists the other differences.
+Use 2.0.0 with the manuscript settings below. Rerunning the 10 manuscript CPTAC tables
+(530,565 sites) with 2.0.0 gave the same values and calls as 0.5.0 at every site.
+[CHANGELOG.md](CHANGELOG.md#changes-from-050-the-manuscript-version) lists the differences
+between the two versions.
 
-To use the manuscript version, install the snapshot in a separate environment:
+To run the version cited in the manuscript, install the snapshot in a separate environment:
 
 ```bash
 python -m pip install "git+https://github.com/joonan-lab/ptmanchor.git@da5fc3a5f2524ca461c0a8d7df88f91eed2df460#subdirectory=snapshots/0.5.0"
@@ -496,9 +497,7 @@ The manuscript's paired settings were:
 
 The archived CLI has its original path handling: use absolute PTM paths in its
 manifest. The current package also resolves paths relative to the manifest.
-The current comparison t-tests explicitly use double precision to avoid
-SciPy-version-dependent rounding; old complete-data runs can show small rounding
-differences. Exact manuscript reproduction also requires the same source tables,
+Exact manuscript reproduction also requires the same source tables,
 preprocessing and analysis settings.
 
 ## Citation

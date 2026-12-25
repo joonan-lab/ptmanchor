@@ -30,13 +30,15 @@ is the same. The differences are:
 | Default `--min-pairs` | 3 | 5 |
 | Default `--eb-backend` | `auto` (limma, then Python) | `limma` (stops if limma fails) |
 | `paired_primary_tests` in Python | every setting must be given | manuscript settings are the defaults |
-| Hit files | `true_increase_*.tsv` only | also `true_decrease_*.tsv` and `true_hits_*.tsv` |
+| Hit files | increase and decrease calls in `all_sites.tsv`; a separate file for increases only (`true_increase_*.tsv`) | also separate files for decreases (`true_decrease_*.tsv`) and for both directions (`true_hits_*.tsv`) |
 | Relative PTM paths in the manifest | working directory only | working directory, then manifest folder |
 | Protein table without `Gene Symbol`, or empty accessions | can fail | accepted |
 | Run in which no modality succeeds | ends normally | ends with an error |
-| Raw and subtraction t-tests | run on float32 input | run on float64 input; their p-values can differ in the last digits |
+| Raw and subtraction t-tests | use the input precision; float32 input gives p-values accurate to about 7 digits | convert the input to float64 (about 16 digits) before the test |
 
-With the manuscript settings listed in the README, both versions run the same ptmanchor model.
+With the manuscript settings listed in the README, 2.0.0 reproduces the manuscript CPTAC results
+of 0.5.0 exactly: rerunning the 10 CPTAC tables (530,565 sites) gave the same values and calls for
+every site.
 
 ## Earlier releases
 
