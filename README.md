@@ -470,7 +470,7 @@ separately. Run `ptmanchor --help` for the complete CLI and its current defaults
 | [`snapshots/0.5.0/`](snapshots/0.5.0) | unchanged source of ptmanchor 0.5.0, the version that produced the manuscript results; file hashes are in [`SNAPSHOT_MANIFEST.json`](snapshots/0.5.0/SNAPSHOT_MANIFEST.json) |
 | [`benchmarks/synthetic-paired-r2/`](benchmarks/synthetic-paired-r2/README.md) | paired simulation benchmark comparing ptmanchor 0.5.0 with unadjusted, subtraction, unit-coupling, MSstatsPTM and msqrob2 tests; its README gives the commands, scenarios and scoring |
 
-The reported numbers come from the snapshot. Version 2.0.0 uses the same paired settings by default.
+The reported numbers come from the snapshot. Version 2.0.0 runs the same paired model with these settings as its defaults; [CHANGELOG.md](CHANGELOG.md#changes-from-050-the-manuscript-version) lists what else changed.
 
 To use the manuscript version, install the snapshot in a separate environment:
 

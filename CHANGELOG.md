@@ -17,8 +17,26 @@ available with `--information-filter label --lambda-shrinkage`; set
 `--min-pairs 8` explicitly if retaining the old sample-count threshold. Exact
 reproduction of an old release requires that release and its numerical environment.
 
-The source used for the manuscript is kept unchanged in
-[`snapshots/0.5.0`](snapshots/0.5.0); see [Reproducing the paper](README.md#reproducing-the-paper).
+### Changes from 0.5.0, the manuscript version
+
+The manuscript results were produced with 0.5.0, kept unchanged in
+[`snapshots/0.5.0`](snapshots/0.5.0) ([Reproducing the paper](README.md#reproducing-the-paper)).
+2.0.0 publishes the same paired model under the public version line, which had reached 1.1.2.
+The code that fits β₀ and λ, applies the slope precision filter and moderates variances with limma
+is the same. The differences are:
+
+| Area | 0.5.0 | 2.0.0 |
+|---|---|---|
+| Default `--min-pairs` | 3 | 5 |
+| Default `--eb-backend` | `auto` (limma, then Python) | `limma` (stops if limma fails) |
+| `paired_primary_tests` in Python | every setting must be given | manuscript settings are the defaults |
+| Hit files | `true_increase_*.tsv` only | also `true_decrease_*.tsv` and `true_hits_*.tsv` |
+| Relative PTM paths in the manifest | working directory only | working directory, then manifest folder |
+| Protein table without `Gene Symbol`, or empty accessions | can fail | accepted |
+| Run in which no modality succeeds | ends normally | ends with an error |
+| Raw and subtraction t-tests | run on float32 input | run on float64 input; their p-values can differ in the last digits |
+
+With the manuscript settings listed in the README, both versions run the same ptmanchor model.
 
 ## Earlier releases
 
