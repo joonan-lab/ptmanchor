@@ -7,13 +7,41 @@
 [![tests](https://github.com/joonan-lab/ptmanchor/actions/workflows/tests.yml/badge.svg)](https://github.com/joonan-lab/ptmanchor/actions/workflows/tests.yml)
 [![license](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
-A change in PTM-site abundance can reflect a PTM-specific change, a change in parent-protein abundance, or both. `ptmanchor` estimates site-specific protein–PTM coupling and separates the estimated protein contribution from the PTM-specific change. Protein adjustment addresses PTM-specific changes and complements, rather than replaces, the unadjusted PTM readout.
+`ptmanchor` is a Python command-line tool for paired proteomics studies, in which each patient
+contributes a tumor sample and a matched normal sample. It finds post-translational modification
+(PTM) sites, such as phosphosites, whose tumor–normal change is not explained by a change in the
+amount of their parent protein.
+
+A phosphosite can rise in tumors because the protein carrying it rises. `ptmanchor` asks, for each
+site, how much the site would change if its protein did not change.
+
+**Input**
+
+- A PTM table: one row per PTM site, one column per sample, log2 abundance or log2 ratio.
+- A protein table for the same samples, on the same log2 scale.
+- Sample columns named with a `-T` (tumor) or `-N` (normal) suffix, so that the two samples of a
+  patient can be paired.
+
+**What it computes**
+
+For each PTM site, across patients, it fits the tumor-minus-normal PTM change against the
+tumor-minus-normal change of the parent protein:
+
+`PTM change = β₀ + λ × protein change`
+
+**Output** (tab-separated tables, one folder per PTM type)
+
+- `β₀`: the PTM change expected when the protein does not change.
+- `λ`: how closely the site follows its protein in that cohort.
+- A p-value and a Benjamini–Hochberg q-value for β₀, and a list of sites with an increase that
+  remains after the protein adjustment (β₀ ≥ 0.2 log2 units and q ≤ 0.05 by default).
+- The unadjusted change and the simple PTM-minus-protein subtraction for the same sites, for
+  comparison.
 
 | | |
 |---|---|
 | Package | `ptmanchor` 2.0.0 |
 | Requirements | Python >= 3.10; R with `limma` for the default analysis |
-| Input | PTM-site and parent-protein abundance tables from paired samples, such as tumors and matched normal tissue |
 | License | MIT |
 
 This repository also holds the source and the simulation benchmark used in the manuscript
