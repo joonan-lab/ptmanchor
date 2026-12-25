@@ -24,8 +24,8 @@ site, how much the site would change if its protein did not change.
 
 **What it computes**
 
-For each PTM site, across patients, it fits the tumor-minus-normal PTM change against the
-tumor-minus-normal change of the parent protein:
+For each PTM site, across patients, it fits the paired PTM change (tumor − normal) against the
+paired change of the parent protein (tumor − normal):
 
 `PTM change = β₀ + λ × protein change`
 
@@ -35,7 +35,7 @@ tumor-minus-normal change of the parent protein:
 - `λ`: how closely the site follows its protein in that cohort.
 - A p-value and a Benjamini–Hochberg q-value for β₀, and a list of sites with an increase that
   remains after the protein adjustment (β₀ ≥ 0.2 log2 units and q ≤ 0.05 by default).
-- The unadjusted change and the simple PTM-minus-protein subtraction for the same sites, for
+- The unadjusted change and the simple subtraction (PTM change − protein change) for the same sites, for
   comparison.
 
 | | |
@@ -288,7 +288,7 @@ summary_tsv, summary_txt, config_json = run_manifest(args)
 ```
 
 For lower-level modeling, prepare `raw_delta` and `protein_delta` as NumPy arrays
-of shape `(PTM records, paired samples)`, containing tumor-minus-normal log2
+of shape `(PTM records, paired samples)`, containing tumor − normal log2
 differences, then call:
 
 ```python
